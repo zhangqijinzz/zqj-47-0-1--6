@@ -2,12 +2,14 @@ import { useState, useCallback } from "react"
 import { useNavigate } from "react-router-dom"
 import { useGreenhouseStore } from "@/store/greenhouse"
 import { useBgMusic } from "@/hooks/useBgMusic"
+import { useSchedule } from "@/hooks/useSchedule"
 import PixelPlant from "@/components/PixelPlant"
 import PixelPot from "@/components/PixelPot"
 import WeatherEffects from "@/components/WeatherEffects"
 import PlantingModal from "@/components/PlantingModal"
 import WateringAnimation from "@/components/WateringAnimation"
-import { Plus, Calendar, Cloud, Sun, CloudRain, Snowflake, Star, Cloudy, Music, Volume2, VolumeX } from "lucide-react"
+import ScheduleModal from "@/components/ScheduleModal"
+import { Plus, Calendar, Cloud, Sun, CloudRain, Snowflake, Star, Cloudy, Music, Volume2, VolumeX, Clock } from "lucide-react"
 import type { WeatherType, TimeOfDay, WindowsillType, BgMusicType } from "@/types"
 import { motion } from "framer-motion"
 
@@ -65,9 +67,11 @@ const TIME_BG: Record<TimeOfDay, { sky: string; ground: string; sill: string }> 
 export default function Greenhouse() {
   const { plants, environment, checkinData, setWeather, setTimeOfDay, setWindowsill, setBgMusic, doCheckin } = useGreenhouseStore()
   useBgMusic()
+  useSchedule()
   const navigate = useNavigate()
   const [showPlanting, setShowPlanting] = useState(false)
   const [showEnvPanel, setShowEnvPanel] = useState(false)
+  const [showSchedule, setShowSchedule] = useState(false)
   const [wateringPlant, setWateringPlant] = useState<string | null>(null)
 
   const today = new Date().toISOString().split("T")[0]
@@ -106,12 +110,21 @@ export default function Greenhouse() {
             🏡 像素温室
           </h1>
 
-          <button
-            onClick={() => setShowEnvPanel(!showEnvPanel)}
-            className="p-2 rounded-xl bg-white/30 backdrop-blur-sm hover:bg-white/50 transition-colors"
-          >
-            <Cloudy size={20} className={environment.timeOfDay === "night" ? "text-stone-300" : "text-stone-600"} />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setShowSchedule(true)}
+              className="p-2 rounded-xl bg-white/30 backdrop-blur-sm hover:bg-white/50 transition-colors"
+              title="定时编排"
+            >
+              <Clock size={20} className={environment.timeOfDay === "night" ? "text-stone-300" : "text-stone-600"} />
+            </button>
+            <button
+              onClick={() => setShowEnvPanel(!showEnvPanel)}
+              className="p-2 rounded-xl bg-white/30 backdrop-blur-sm hover:bg-white/50 transition-colors"
+            >
+              <Cloudy size={20} className={environment.timeOfDay === "night" ? "text-stone-300" : "text-stone-600"} />
+            </button>
+          </div>
         </header>
 
         <div className="flex-1 flex items-end justify-center pb-20 px-4">
@@ -277,6 +290,7 @@ export default function Greenhouse() {
       </div>
 
       <PlantingModal open={showPlanting} onClose={() => setShowPlanting(false)} />
+      <ScheduleModal open={showSchedule} onClose={() => setShowSchedule(false)} />
     </div>
   )
 }

@@ -12,8 +12,11 @@ import type {
   WindowsillType,
   BgMusicType,
   TimeOfDay,
+  ScheduleRule,
+  EnvOverride,
+  DayOfWeek,
 } from "@/types"
-import { GROWTH_THRESHOLDS, STAGE_ORDER } from "@/types"
+import { GROWTH_THRESHOLDS, STAGE_ORDER, SCHEDULE_STORAGE_KEY } from "@/types"
 
 const STORAGE_KEYS = {
   plants: "pixel-greenhouse-plants",
@@ -22,6 +25,9 @@ const STORAGE_KEYS = {
   collection: "pixel-greenhouse-collection",
   checkinData: "pixel-greenhouse-checkin",
   focusSessions: "pixel-greenhouse-focus",
+  schedules: SCHEDULE_STORAGE_KEY,
+  lastScheduledTime: "pixel-greenhouse-last-scheduled",
+  autoScheduleEnabled: "pixel-greenhouse-auto-schedule",
 }
 
 function loadFromStorage<T>(key: string, fallback: T): T {
@@ -164,6 +170,8 @@ interface GreenhouseStore {
   collection: CollectionEntry[]
   checkinData: CheckinData
   focusSessions: FocusSession[]
+  scheduleRules: ScheduleRule[]
+  autoScheduleEnabled: boolean
 
   addPlant: (type: PlantType, name: string, potStyle: PotStyle) => void
   waterPlant: (plantId: string, habitId: string, habitName: string) => void
@@ -183,6 +191,14 @@ interface GreenhouseStore {
 
   addFocusSession: (durationMinutes: number, plantId: string) => void
 
+  addScheduleRule: (rule: Omit<ScheduleRule, "id" | "createdAt">) => void
+  updateScheduleRule: (id: string, updates: Partial<ScheduleRule>) => void
+  deleteScheduleRule: (id: string) => void
+  toggleScheduleRule: (id: string) => void
+  setAutoScheduleEnabled: (enabled: boolean) => void
+
+  applyMatchingSchedules: (now?: Date) => void
+
   _persist: () => void
 }
 
@@ -193,6 +209,8 @@ export const useGreenhouseStore = create<GreenhouseStore>((set, get) => {
   const initialCollection = loadFromStorage<CollectionEntry[]>(STORAGE_KEYS.collection, DEFAULT_COLLECTION)
   const initialCheckin = loadFromStorage<CheckinData>(STORAGE_KEYS.checkinData, { lastCheckin: "", streak: 0 })
   const initialFocus = loadFromStorage<FocusSession[]>(STORAGE_KEYS.focusSessions, [])
+  const initialSchedules = loadFromStorage<ScheduleRule[]>(STORAGE_KEYS.schedules, [])
+  const initialAutoSchedule = loadFromStorage<boolean>(STORAGE_KEYS.autoScheduleEnabled, true)
 
   const runCollectionCheck = (
     plants: Plant[],
@@ -208,6 +226,34 @@ export const useGreenhouseStore = create<GreenhouseStore>((set, get) => {
     return updated
   }
 
+  function getTimeStr(date: Date): string {
+    const h = String(date.getHours()).padStart(2, "0")
+    const m = String(date.getMinutes()).padStart(2, "0")
+    return `${h}:${m}`
+  }
+
+  function isRuleMatching(rule: ScheduleRule, date: Date): boolean {
+    if (!rule.enabled) return false
+    const day = date.getDay() as DayOfWeek
+    if (!rule.days.includes(day)) return false
+    const timeStr = getTimeStr(date)
+    return rule.time === timeStr
+  }
+
+  function mergeEnvByPriority(rules: ScheduleRule[]): EnvOverride {
+    const sorted = [...rules].sort((a, b) => b.priority - a.priority)
+    const merged: EnvOverride = {}
+    const keys: Array<keyof Environment> = ["windowsill", "weather", "bgMusic", "timeOfDay"]
+    for (const rule of sorted) {
+      for (const key of keys) {
+        if (!(key in merged) && key in rule.environment) {
+          ;(merged as Record<string, unknown>)[key] = rule.environment[key]
+        }
+      }
+    }
+    return merged
+  }
+
   return {
     plants: initialPlants,
     habits: initialHabits,
@@ -215,6 +261,8 @@ export const useGreenhouseStore = create<GreenhouseStore>((set, get) => {
     collection: initialCollection,
     checkinData: initialCheckin,
     focusSessions: initialFocus,
+    scheduleRules: initialSchedules,
+    autoScheduleEnabled: initialAutoSchedule,
 
     addPlant: (type, name, potStyle) => {
       set((state) => {
@@ -392,6 +440,82 @@ export const useGreenhouseStore = create<GreenhouseStore>((set, get) => {
       })
     },
 
+    addScheduleRule: (rule) => {
+      set((state) => {
+        const newRule: ScheduleRule = {
+          ...rule,
+          id: `schedule-${Date.now()}`,
+          createdAt: new Date().toISOString(),
+        }
+        const scheduleRules = [...state.scheduleRules, newRule]
+        saveToStorage(STORAGE_KEYS.schedules, scheduleRules)
+        return { scheduleRules }
+      })
+    },
+
+    updateScheduleRule: (id, updates) => {
+      set((state) => {
+        const scheduleRules = state.scheduleRules.map((r) =>
+          r.id === id ? { ...r, ...updates } : r
+        )
+        saveToStorage(STORAGE_KEYS.schedules, scheduleRules)
+        return { scheduleRules }
+      })
+    },
+
+    deleteScheduleRule: (id) => {
+      set((state) => {
+        const scheduleRules = state.scheduleRules.filter((r) => r.id !== id)
+        saveToStorage(STORAGE_KEYS.schedules, scheduleRules)
+        return { scheduleRules }
+      })
+    },
+
+    toggleScheduleRule: (id) => {
+      set((state) => {
+        const scheduleRules = state.scheduleRules.map((r) =>
+          r.id === id ? { ...r, enabled: !r.enabled } : r
+        )
+        saveToStorage(STORAGE_KEYS.schedules, scheduleRules)
+        return { scheduleRules }
+      })
+    },
+
+    setAutoScheduleEnabled: (enabled) => {
+      set(() => {
+        saveToStorage(STORAGE_KEYS.autoScheduleEnabled, enabled)
+        return { autoScheduleEnabled: enabled }
+      })
+    },
+
+    applyMatchingSchedules: (now) => {
+      const state = get()
+      if (!state.autoScheduleEnabled) return
+
+      const date = now || new Date()
+      const lastScheduled = localStorage.getItem(STORAGE_KEYS.lastScheduledTime)
+      const currentTimeKey = `${getTodayStr()}-${getTimeStr(date)}`
+
+      if (lastScheduled === currentTimeKey) return
+
+      const matchingRules = state.scheduleRules.filter((r) => isRuleMatching(r, date))
+      if (matchingRules.length === 0) {
+        localStorage.setItem(STORAGE_KEYS.lastScheduledTime, currentTimeKey)
+        return
+      }
+
+      const mergedEnv = mergeEnvByPriority(matchingRules)
+      if (Object.keys(mergedEnv).length > 0) {
+        set((s) => {
+          const environment = { ...s.environment, ...mergedEnv }
+          saveToStorage(STORAGE_KEYS.environment, environment)
+          return { environment }
+        })
+      }
+
+      localStorage.setItem(STORAGE_KEYS.lastScheduledTime, currentTimeKey)
+    },
+
     _persist: () => {
       const state = get()
       saveToStorage(STORAGE_KEYS.plants, state.plants)
@@ -400,6 +524,8 @@ export const useGreenhouseStore = create<GreenhouseStore>((set, get) => {
       saveToStorage(STORAGE_KEYS.collection, state.collection)
       saveToStorage(STORAGE_KEYS.checkinData, state.checkinData)
       saveToStorage(STORAGE_KEYS.focusSessions, state.focusSessions)
+      saveToStorage(STORAGE_KEYS.schedules, state.scheduleRules)
+      saveToStorage(STORAGE_KEYS.autoScheduleEnabled, state.autoScheduleEnabled)
     },
   }
 })

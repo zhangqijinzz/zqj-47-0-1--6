@@ -51,6 +51,33 @@ export interface Environment {
   timeOfDay: TimeOfDay
 }
 
+export type DayOfWeek = 0 | 1 | 2 | 3 | 4 | 5 | 6
+
+export type EnvOverride = Partial<Environment>
+
+export interface ScheduleRule {
+  id: string
+  name: string
+  enabled: boolean
+  days: DayOfWeek[]
+  time: string
+  environment: EnvOverride
+  priority: number
+  createdAt: string
+}
+
+export const DAY_NAMES: Record<DayOfWeek, string> = {
+  0: "周日",
+  1: "周一",
+  2: "周二",
+  3: "周三",
+  4: "周四",
+  5: "周五",
+  6: "周六",
+}
+
+export const SCHEDULE_STORAGE_KEY = "pixel-greenhouse-schedules"
+
 export interface CollectionEntry {
   plantType: PlantType
   unlocked: boolean
